@@ -2,6 +2,8 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,3 +21,10 @@ jobs:
         with:
           name: vinyle-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publier l'APK dans les Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Vinyle.apk
+          gh release delete apk-latest --yes --cleanup-tag || true
+          gh release create apk-latest Vinyle.apk --title "Vinyle (APK)" --notes "APK à installer sur Android."
