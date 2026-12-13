@@ -19,6 +19,9 @@ public class AudioAnalyzer {
     public volatile int beatCount;
     public volatile String source = "aucune";
     public volatile boolean playingHint;
+    public final float[] bands = new float[32];
+    private final float[] mag = new float[N / 2];
+    private float ref2 = 1e-5f;
 
     private Visualizer vis;
     private Thread micThread;
@@ -128,13 +131,27 @@ public class AudioAnalyzer {
         fft(re, im);
         float b = 0, m = 0, t = 0, ws = 0, fs = 0, binHz = sr / N;
         for (int k = 1; k < N / 2; k++) {
-            float f = k * binHz, mag = (float) Math.sqrt(re[k] * re[k] + im[k] * im[k]) / N;
-            float p = mag * mag;
+            float f = k * binHz, mg = (float) Math.sqrt(re[k] * re[k] + im[k] * im[k]) / N;
+            mag[k] = mg;
+            float p = mg * mg;
             if (f >= 30 && f < 200) b += p;
             else if (f >= 200 && f < 2000) m += p;
             else if (f >= 2000 && f < 9000) t += p;
-            if (f >= 80 && f < 6000) { ws += mag; fs += mag * (float) Math.log(f); }
+            if (f >= 80 && f < 6000) { ws += mg; fs += mg * (float) Math.log(f); }
         }
+        float[] raw = new float[32];
+        float top = 0;
+        for (int i = 0; i < 32; i++) {
+            double f0 = 40 * Math.pow(300, i / 32.0), f1 = 40 * Math.pow(300, (i + 1) / 32.0);
+            int k0 = Math.max(1, (int) Math.ceil(f0 / binHz)), k1 = Math.min(N / 2 - 1, Math.max(k0, (int) Math.floor(f1 / binHz)));
+            float sum = 0;
+            for (int k = k0; k <= k1; k++) sum += mag[k];
+            raw[i] = sum / (k1 - k0 + 1) * (1f + i * 0.12f);
+            if (raw[i] > top) top = raw[i];
+        }
+        ref2 = Math.max(ref2 * 0.997f, Math.max(top, 1e-5f));
+        boolean quiet = lv < 0.003f;
+        for (int i = 0; i < 32; i++) bands[i] = quiet ? 0f : (float) Math.sqrt(Math.min(1f, raw[i] / ref2));
         b = (float) Math.sqrt(b); m = (float) Math.sqrt(m); t = (float) Math.sqrt(t);
         ref = Math.max(Math.max(ref * 0.998f, 1e-5f), Math.max(b, Math.max(m, t)));
         if (lv < 0.003f) { bass = mid = treble = 0; avgBass *= .9f; return; }

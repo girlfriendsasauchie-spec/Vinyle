@@ -104,6 +104,18 @@ public class NowPlaying {
         speed = s.getPlaybackSpeed();
     }
 
+    public void playPause() {
+        if (ctl == null) return;
+        if (playing) ctl.getTransportControls().pause(); else ctl.getTransportControls().play();
+    }
+    public void next() { if (ctl != null) ctl.getTransportControls().skipToNext(); }
+    public void prev() { if (ctl != null) ctl.getTransportControls().skipToPrevious(); }
+    public void seekTo(long ms) {
+        if (ctl == null) return;
+        ctl.getTransportControls().seekTo(Math.max(0, ms));
+        pos = Math.max(0, ms); posAt = SystemClock.elapsedRealtime();
+    }
+
     public long duration() { return dur; }
 
     public long position() {
