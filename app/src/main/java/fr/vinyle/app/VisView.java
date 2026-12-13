@@ -76,6 +76,24 @@ public class VisView extends View {
     private int no = 0, passed = 0, crashes = 0;
     private float cubeY, cubeVy, cubeRotBase, airT, tNow, lastArrival = -9, lastBeatT = -1, beatInterval = .5f, manualUntil, cflash, histAcc, vNow, scrollX;
     private boolean onGround = true;
+
+    // parcours pixel art
+    private static final int MAXC = 2400, TS = 11;
+    private final int[] pcx = new int[MAXC], pcy = new int[MAXC];
+    private final byte[] ptype = new byte[MAXC];
+    private final float[] chue = new float[MAXC], lit = new float[MAXC];
+    private final boolean[] pcoin = new boolean[MAXC];
+    private int pn = 0, ci = 0, pdir = 0, steps = 0, coins = 0, hopFrom, hopTo;
+    private boolean hopping, hopReq, pinit;
+    private float hopU, hopDur = .3f, camX, camY, squash;
+    private final java.util.HashSet<Integer> visited = new java.util.HashSet<>();
+    private Bitmap pbmp;
+    private Canvas pbc;
+    private int BW, BH;
+    private final Paint pxp = new Paint();
+    private final float[] stx = new float[70], sty = new float[70];
+    private final float[] spx = new float[24], spy = new float[24], svx = new float[24], svy = new float[24], sl = new float[24];
+    private static final int[] DX = {1, 0, -1, 0}, DY = {0, -1, 0, 1};
     private final float[] hA = new float[48], hB = new float[48];
     private static final int ND = 30;
     private final float[] dsx = new float[ND], dsy = new float[ND], dvx = new float[ND], dvy = new float[ND], dl = new float[ND];
@@ -199,10 +217,7 @@ public class VisView extends View {
         } else ctlT = 4f;
     }
 
-    private void manualJump() {
-        manualUntil = tNow + 4f;
-        if (onGround) { cubeVy = 3200 * dp * .55f / 2; onGround = false; airT = 0; }
-    }
+    private void manualJump() { hopReq = true; }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         float x = e.getX(), y = e.getY();
@@ -662,176 +677,171 @@ public class VisView extends View {
         drawInfo(c, w / 2f, h - 190 * dp, w - 40 * dp, false, true);
     }
 
-    // ---------- vue 5 : cube (type Geometry Dash, niveau généré par la musique) ----------
-    private void removeObs(int i) {
-        for (int j = i; j < no - 1; j++) { ox[j] = ox[j + 1]; ow[j] = ow[j + 1]; oh[j] = oh[j + 1]; ot[j] = ot[j + 1]; }
-        no--;
+    // ---------- vue 5 : parcours en pixel art, tracé par la musique ----------
+    private int vk(int x, int y) { return (x + 3000) * 8000 + (y + 3000); }
+    private int hs(float h, float sat, float v) { return hsv(h, sat, v, 255); }
+    private void fr(int x0, int y0, int x1, int y1, int col) { pxp.setColor(col); pbc.drawRect(x0, y0, x1, y1, pxp); }
+
+    private void resetPath(int sx, int sy) {
+        visited.clear();
+        pcx[0] = sx; pcy[0] = sy; ptype[0] = 0; chue[0] = h1; lit[0] = 1; pcoin[0] = false; pn = 1; ci = 0; hopping = false;
+        visited.add(vk(sx, sy));
+        for (int i = 0; i < 8; i++) genCell();
+    }
+
+    /** Ajoute une case : la hauteur du son décide si le chemin monte ou descend, les basses le font tourner. */
+    private void genCell() {
+        int last = pn - 1, x = pcx[last], y = pcy[last];
+        float pit = an.pitch, bb = an.bass;
+        int d = pdir, want = pit > .68f ? 1 : (pit < .32f ? 3 : d);
+        int nd = d;
+        if (rnd.nextFloat() < .16f + bb * .4f || (want != d && rnd.nextFloat() < .45f)) {
+            if (want != d && want != (d + 2) % 4) nd = want; else nd = (d + (rnd.nextBoolean() ? 1 : 3)) % 4;
+        }
+        int[] order = {nd, (nd + 1) % 4, (nd + 3) % 4, d};
+        int chosen = d;
+        for (int k : order) { if (!visited.contains(vk(x + DX[k], y + DY[k]))) { chosen = k; break; } }
+        pcx[pn] = x + DX[chosen]; pcy[pn] = y + DY[chosen]; pdir = chosen;
+        byte t = 0;
+        if (pn > 3 && ptype[last] == 0 && ptype[last - 1] == 0) {
+            float r = rnd.nextFloat();
+            if (bb > .6f) { if (r < .38f) t = 1; else if (r < .58f) t = 2; }
+            else if (an.level > .1f && r < .08f) t = 2;
+        }
+        ptype[pn] = t; chue[pn] = h1 + (h2 - h1) * pit; lit[pn] = 0;
+        pcoin[pn] = t == 0 && an.treble > .5f && rnd.nextFloat() < .5f;
+        visited.add(vk(pcx[pn], pcy[pn]));
+        pn++;
+    }
+
+    private void spark(float wx, float wy, int n) {
+        int k = 0;
+        for (int i = 0; i < 24 && k < n; i++) {
+            if (sl[i] > 0) continue;
+            float a = rnd.nextFloat() * 6.283f, sp = 14 + rnd.nextFloat() * 30;
+            spx[i] = wx; spy[i] = wy; svx[i] = (float) Math.cos(a) * sp; svy[i] = (float) Math.sin(a) * sp - 10; sl[i] = 1f; k++;
+        }
     }
 
     private void drawCube(Canvas c, int w, int h, float dt) {
-        float gnd = h * .68f, cs = 34 * dp, cubeX = w * .24f;
-        float vT = np.playing ? Math.max(260 * dp, w * .8f) : 0f;
-        vNow += (vT - vNow) * Math.min(1, dt * 3);
         tNow += dt;
-        scrollX += vNow * dt;
-        float g = 3200 * dp, tAir = .55f, vJ = g * tAir / 2;
-
-        // relief généré par la musique : grave = montagnes proches, aigu = crêtes lointaines
-        histAcc += dt;
-        while (histAcc >= .08f) {
-            histAcc -= .08f;
-            System.arraycopy(hA, 1, hA, 0, 47); System.arraycopy(hB, 1, hB, 0, 47);
-            hA[47] = bassS; hB[47] = Math.min(1f, an.mid * .6f + an.treble * .8f);
+        if (pbmp == null || Math.abs(pbmp.getWidth() * 3.6f * dp - w) > 4 * dp || Math.abs(pbmp.getHeight() * 3.6f * dp - h) > 4 * dp) {
+            BW = Math.max(72, (int) (w / (3.6f * dp))); BH = Math.max(72, (int) (h / (3.6f * dp)));
+            pbmp = Bitmap.createBitmap(BW, BH, Bitmap.Config.ARGB_8888); pbc = new Canvas(pbmp);
+            for (int i = 0; i < 70; i++) { stx[i] = rnd.nextFloat(); sty[i] = rnd.nextFloat(); }
         }
-        float frac = histAcc / .08f, colW = w / 46f;
-        p.setStyle(Paint.Style.FILL);
-        for (int layer = 1; layer >= 0; layer--) {
-            float[] hs = layer == 0 ? hA : hB;
-            float amp = layer == 0 ? h * .30f : h * .20f;
-            path.reset(); path.moveTo(-colW * 2, gnd);
-            for (int i = 0; i < 48; i++) path.lineTo((i - frac) * colW, gnd - 12 * dp - hs[i] * amp);
-            path.lineTo(w + colW * 2, gnd); path.close();
-            p.setColor(hsv(layer == 0 ? h1 : h2, .6f, layer == 0 ? .30f : .42f, layer == 0 ? 170 : 120));
-            c.drawPath(path, p);
-        }
-        // sol
-        p.setColor(hsv(h1, .5f, .13f + beatFlash * .08f, 255));
-        c.drawRect(0, gnd, w, h, p);
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1f * dp); p.setColor(hsv(h2, .5f, 1f, 45));
-        float tile = 64 * dp, off = scrollX % tile;
-        for (float x = -off; x < w; x += tile) c.drawLine(x, gnd, x - 40 * dp, h, p);
-        p.setStrokeWidth(3 * dp); p.setColor(hsv(h2, .5f + beatFlash * .3f, 1f, 255));
-        c.drawLine(0, gnd, w, gnd, p);
+        if (!pinit) { resetPath(0, 0); camX = TS / 2f; camY = TS / 2f; pinit = true; }
 
-        // niveau : un obstacle par temps fort, calé pour arriver sur un temps de la grille
+        // rythme : un saut par temps fort, calé sur la grille des temps
         if (beatNow && np.playing) {
             if (lastBeatT > 0) {
                 float gap = tNow - lastBeatT;
                 if (gap > .25f && gap < 1.4f && (Math.abs(gap - beatInterval) < beatInterval * .4f || an.beatCount < 5)) beatInterval += (gap - beatInterval) * .3f;
             }
             lastBeatT = tNow;
-            float vv = Math.max(260 * dp, w * .8f);
-            int kk = (int) Math.ceil((w + 40 * dp - cubeX) / (vv * beatInterval));
-            float arrival = tNow + kk * beatInterval;
-            if (arrival - lastArrival >= .65f && no < MAXO) {
-                lastArrival = arrival;
-                int t; float bw, bh;
-                float bb = an.bass, mm = an.mid, tt = an.treble;
-                if (bb > .7f) { t = rnd.nextBoolean() ? 0 : 4; }
-                else if (tt > mm) t = 3;
-                else t = rnd.nextBoolean() ? 1 : 2;
-                switch (t) {
-                    case 0: bw = 40 * dp; bh = (44 + bb * 18) * dp; break;
-                    case 1: bw = 34 * dp; bh = 34 * dp; break;
-                    case 2: bw = 68 * dp; bh = 34 * dp; break;
-                    case 3: bw = 78 * dp; bh = 26 * dp; break;
-                    default: bw = 44 * dp; bh = 58 * dp; break;
-                }
-                ox[no] = cubeX + vv * kk * beatInterval; ow[no] = bw; oh[no] = bh; ot[no] = t; no++;
-            }
         }
-        for (int i = no - 1; i >= 0; i--) {
-            ox[i] -= vNow * dt;
-            if (ox[i] + ow[i] / 2 < cubeX - cs) { passed++; removeObs(i); }
+        if (!hopping && ((beatNow && np.playing) || hopReq)) {
+            if (pn > MAXC - 20) resetPath(pcx[ci], pcy[ci]);
+            while (pn - ci < 8) genCell();
+            hopFrom = ci; hopTo = ci + 1; if (ptype[hopTo] != 0) hopTo = ci + 2;
+            hopU = 0; hopping = true;
+            hopDur = Math.max(.16f, Math.min(.42f, beatInterval * .7f)) * (hopTo - hopFrom == 2 ? 1.25f : 1f);
         }
-
-        // pilote automatique (jusqu'à ce que tu touches l'écran)
-        boolean manual = tNow < manualUntil;
-        if (!manual && onGround && np.playing) {
-            for (int i = 0; i < no; i++) {
-                float d = ox[i] - cubeX;
-                if (d > -cs && d <= vNow * tAir / 2 + 6 * dp) { cubeVy = vJ; onGround = false; airT = 0; break; }
-            }
-        }
-        if (!onGround) {
-            cubeVy -= g * dt; cubeY += cubeVy * dt; airT += dt;
-            if (cubeY <= 0) { cubeY = 0; cubeVy = 0; onGround = true; cubeRotBase += 90; }
-        }
-        float rot = onGround ? cubeRotBase : cubeRotBase + 90 * Math.min(1f, airT / tAir);
-
-        // collisions
-        for (int i = 0; i < no; i++) {
-            if (Math.abs(ox[i] - cubeX) < (ow[i] + cs) / 2 * .82f && cubeY < oh[i] * .85f) {
-                cflash = 1f; crashes++;
-                for (int d = 0; d < ND; d++) {
-                    dsx[d] = cubeX; dsy[d] = gnd - cubeY - cs / 2;
-                    float a = rnd.nextFloat() * 6.28f, sp = (120 + rnd.nextFloat() * 420) * dp;
-                    dvx[d] = (float) Math.cos(a) * sp; dvy[d] = (float) Math.sin(a) * sp - 200 * dp; dl[d] = 1f;
-                }
-                removeObs(i); cubeY = 0; cubeVy = 0; onGround = true; cubeRotBase = Math.round(rot / 90f) * 90f;
-                manualUntil = 0;
-                break;
-            }
-        }
-
-        // obstacles
-        p.setStrokeCap(Paint.Cap.ROUND);
-        for (int i = 0; i < no; i++) {
-            float cx = ox[i], bw = ow[i], bh = oh[i] * (1 + .12f * beatFlash);
-            int t = ot[i];
-            int fillc = hsv(h2, .85f, 1f, 255), glowc = hsv(h2, .85f, 1f, 55);
-            if (t == 0) {
-                p.setStyle(Paint.Style.FILL); p.setColor(glowc); c.drawRect(cx - bw / 2 - 5 * dp, gnd - bh - 5 * dp, cx + bw / 2 + 5 * dp, gnd, p);
-                p.setColor(fillc); c.drawRect(cx - bw / 2, gnd - bh, cx + bw / 2, gnd, p);
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.5f * dp); p.setColor(0xCCFFFFFF); c.drawRect(cx - bw / 2 + 5 * dp, gnd - bh + 5 * dp, cx + bw / 2 - 5 * dp, gnd - 5 * dp, p);
+        hopReq = false;
+        float cwx, cwy, lift = 0;
+        if (hopping) {
+            hopU += dt / hopDur;
+            if (hopU >= 1f) {
+                hopU = 1f; ci = hopTo; hopping = false; steps += 1; lit[ci] = 1f; squash = 1f;
+                if (pcoin[ci]) { pcoin[ci] = false; coins++; spark(pcx[ci] * TS + TS / 2f, pcy[ci] * TS + TS / 2f, 10); } else spark(pcx[ci] * TS + TS / 2f, pcy[ci] * TS + TS / 2f, 4);
+                cwx = pcx[ci] * TS + TS / 2f; cwy = pcy[ci] * TS + TS / 2f;
             } else {
-                int n = t == 2 ? 2 : (t == 3 ? 3 : 1);
-                float sw = bw / n;
-                for (int k = 0; k < n; k++) {
-                    float x0 = cx - bw / 2 + k * sw;
-                    path.reset(); path.moveTo(x0 - 3 * dp, gnd); path.lineTo(x0 + sw / 2, gnd - bh - 6 * dp); path.lineTo(x0 + sw + 3 * dp, gnd); path.close();
-                    p.setStyle(Paint.Style.FILL); p.setColor(glowc); c.drawPath(path, p);
-                    path.reset(); path.moveTo(x0, gnd); path.lineTo(x0 + sw / 2, gnd - bh); path.lineTo(x0 + sw, gnd); path.close();
-                    p.setColor(fillc); c.drawPath(path, p);
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2f * dp); p.setColor(0xCCFFFFFF); c.drawPath(path, p);
+                float u = hopU, ax = pcx[hopFrom] * TS + TS / 2f, ay = pcy[hopFrom] * TS + TS / 2f, bx2 = pcx[hopTo] * TS + TS / 2f, by2 = pcy[hopTo] * TS + TS / 2f;
+                cwx = ax + (bx2 - ax) * u; cwy = ay + (by2 - ay) * u;
+                lift = (hopTo - hopFrom == 2 ? 11f : 6f) * 4f * u * (1 - u);
+            }
+        } else { cwx = pcx[ci] * TS + TS / 2f; cwy = pcy[ci] * TS + TS / 2f; lift = (float) Math.sin(tNow * 4f) * .8f; }
+        squash = Math.max(0, squash - dt * 7f);
+        camX += (cwx - camX) * Math.min(1, dt * 4); camY += (cwy - camY) * Math.min(1, dt * 4);
+        for (int i = Math.max(0, ci - 60); i < pn; i++) lit[i] = Math.max(0, lit[i] - dt * .5f);
+
+        // ---- dessin dans le petit tampon pixelisé ----
+        pbmp.eraseColor(0xFF0A0A0D);
+        fr(0, 0, BW, BH, hs(h1, .55f, .12f));
+        for (int k = 0; k < 6; k++) fr(0, BH * k / 6, BW, BH * (k + 1) / 6, hs(h2, .5f, .11f + .014f * k));
+        // étoiles qui scintillent
+        for (int i = 0; i < 70; i++) {
+            int bx = (int) (((stx[i] * BW - camX * .12f) % BW + BW) % BW), by = (int) (((sty[i] * BH - camY * .12f) % BH + BH) % BH);
+            boolean tw = ((i * 7 + (int) (tNow * 3 + an.treble * 4)) % 9) == 0;
+            fr(bx, by, bx + 1, by + 1, hsv(0, 0, 1, tw ? 70 : 170));
+        }
+        // planète
+        int mx = (int) (BW * .78f - camX * .05f), my = (int) (BH * .16f - camY * .05f);
+        for (int dy = -8; dy <= 8; dy++) { int half = (int) Math.sqrt(64 - dy * dy); fr(mx - half, my + dy, mx + half, my + dy + 1, hs(h2, .35f, .85f - dy * .02f)); }
+        fr(mx - 3, my - 2, mx - 1, my, hs(h2, .4f, .6f)); fr(mx + 2, my + 3, mx + 5, my + 4, hs(h2, .4f, .6f));
+        // skyline de spectre
+        int bwid = Math.max(2, BW / 32);
+        for (int i = 0; i < 32; i++) {
+            int bh = (int) (bs[i] * BH * .2f);
+            fr(i * bwid, BH - bh, i * bwid + bwid - 1, BH, hs(h1 + (h2 - h1) * i / 31f, .6f, .32f));
+        }
+        if (beatFlash > 0) fr(0, 0, BW, BH, hsv(0, 0, 1, (int) (beatFlash * 28)));
+
+        // cases du parcours
+        for (int i = Math.max(0, ci - 60); i < Math.min(pn, ci + 10); i++) {
+            int sx = Math.round(pcx[i] * TS - camX + BW / 2f), sy = Math.round(pcy[i] * TS - camY + BH * .55f);
+            if (sx < -TS || sx > BW || sy < -TS || sy > BH) continue;
+            float hue = chue[i], v = .5f + lit[i] * .3f + (Math.abs(i - ci) < 3 ? beatFlash * .15f : 0f);
+            if (ptype[i] == 2) {
+                fr(sx, sy, sx + TS - 1, sy + TS - 1, hs(h2, .9f, .35f));
+                for (int k = 0; k < 4; k++) {
+                    int hh = (i * 73856093 ^ ((int) (tNow * 6) + k) * 19349663) & 0x7fffffff;
+                    int px2 = sx + 1 + hh % (TS - 3), py2 = sy + 1 + (hh / 17) % (TS - 3);
+                    fr(px2, py2, px2 + 2, py2 + 1, hs(h2, .5f, 1f));
+                }
+                continue;
+            }
+            fr(sx + 2, sy + 3, sx + TS + 1, sy + TS + 2, 0x66000000);
+            fr(sx, sy, sx + TS - 1, sy + TS - 1, hs(hue, .6f, v * .8f));
+            fr(sx, sy, sx + TS - 1, sy + 1, hs(hue, .35f, Math.min(1f, v + .3f)));
+            fr(sx, sy, sx + 1, sy + TS - 1, hs(hue, .4f, Math.min(1f, v + .2f)));
+            fr(sx, sy + TS - 2, sx + TS - 1, sy + TS - 1, hs(hue, .7f, v * .5f));
+            fr(sx + TS - 2, sy, sx + TS - 1, sy + TS - 1, hs(hue, .7f, v * .55f));
+            fr(sx + 4, sy + 4, sx + TS - 4, sy + TS - 4, hs(hue, .45f, Math.min(1f, v + .25f)));
+            if (ptype[i] == 1) {
+                for (int r = 0; r < 5; r++) {
+                    fr(sx + 5 - r, sy + 1 + r, sx + 6 + r, sy + 2 + r, hs(h2 + 20, .9f, 1f - r * .05f));
+                    fr(sx + 5 - r, sy + 1 + r, sx + 6 - r, sy + 2 + r, hs(h2 + 20, .5f, 1f));
                 }
             }
-        }
-        p.setStrokeCap(Paint.Cap.BUTT);
-
-        // traînée du cube
-        for (int i = 0; i < NTR; i++) { trx[i] -= vNow * dt; trl[i] -= dt * 2.4f; }
-        if (np.playing) {
-            for (int i = NTR - 1; i > 0; i--) { trx[i] = trx[i - 1]; try_[i] = try_[i - 1]; trl[i] = trl[i - 1]; }
-            trx[0] = cubeX; try_[0] = gnd - cubeY - cs / 2; trl[0] = 1f;
-        }
-        p.setStyle(Paint.Style.FILL);
-        for (int i = 0; i < NTR; i++) {
-            if (trl[i] <= 0) continue;
-            float sz2 = cs * .35f * trl[i];
-            p.setColor(hsv(h1, .8f, 1f, (int) (trl[i] * 120)));
-            c.drawRect(trx[i] - sz2, try_[i] - sz2, trx[i] + sz2, try_[i] + sz2, p);
+            if (pcoin[i]) {
+                int bob = Math.round((float) Math.sin(tNow * 5 + i) * 1.5f), ccx = sx + 5, ccy = sy + 4 + bob;
+                fr(ccx - 1, ccy - 2, ccx + 2, ccy + 3, 0xFFFFD84A); fr(ccx - 2, ccy - 1, ccx + 3, ccy + 2, 0xFFFFD84A); fr(ccx - 1, ccy - 1, ccx, ccy, 0xFFFFFFFF);
+            }
         }
         // cube
-        c.save();
-        c.translate(cubeX, gnd - cubeY - cs / 2);
-        c.rotate(rot);
-        p.setStyle(Paint.Style.FILL); p.setColor(hsv(h1, .8f, 1f, 70));
-        c.drawRect(-cs / 2 - 6 * dp, -cs / 2 - 6 * dp, cs / 2 + 6 * dp, cs / 2 + 6 * dp, p);
-        p.setColor(hsv(h1, .75f, 1f, 255));
-        c.drawRect(-cs / 2, -cs / 2, cs / 2, cs / 2, p);
-        p.setColor(hsv(h2, .9f, .9f, 255));
-        c.drawRect(-cs * .28f, -cs * .28f, cs * .28f, cs * .28f, p);
-        p.setColor(0xFF0A0A0D);
-        c.drawRect(-cs * .2f, -cs * .12f, -cs * .04f, cs * .04f, p);
-        c.drawRect(cs * .04f, -cs * .12f, cs * .2f, cs * .04f, p);
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.5f * dp); p.setColor(0xFFFFFFFF);
-        c.drawRect(-cs / 2, -cs / 2, cs / 2, cs / 2, p);
-        c.restore();
-
-        // éclats de crash
-        p.setStyle(Paint.Style.FILL);
-        for (int d = 0; d < ND; d++) {
-            if (dl[d] <= 0) continue;
-            dl[d] -= dt * 1.6f; dvy[d] += 1600 * dp * dt; dsx[d] += dvx[d] * dt; dsy[d] += dvy[d] * dt;
-            p.setColor(hsv(h1, .7f, 1f, (int) (Math.max(0, dl[d]) * 255)));
-            float sz2 = 5 * dp * Math.max(0, dl[d]);
-            c.drawRect(dsx[d] - sz2, dsy[d] - sz2, dsx[d] + sz2, dsy[d] + sz2, p);
+        int csx = Math.round(cwx - camX + BW / 2f), csy = Math.round(cwy - camY + BH * .55f);
+        fr(csx - 3, csy + 2, csx + 4, csy + 4, 0x88000000);
+        int sq = Math.round(squash * 1.6f), bw2 = 7 + sq, bh2 = 7 - sq, bx0 = csx - bw2 / 2, by0 = csy - 7 - Math.round(lift) + sq;
+        fr(bx0, by0, bx0 + bw2, by0 + bh2, hs(h1, .75f, 1f));
+        fr(bx0, by0, bx0 + bw2, by0 + 1, hs(h1, .25f, 1f));
+        fr(bx0, by0 + bh2 - 1, bx0 + bw2, by0 + bh2, hs(h1, .85f, .6f));
+        fr(bx0 + 2, by0 + 2, bx0 + bw2 - 2, by0 + bh2 - 2, hs(h2, .9f, .95f));
+        fr(bx0 + 1, by0 + 2, bx0 + 2, by0 + 3, 0xFF0A0A0D); fr(bx0 + bw2 - 2, by0 + 2, bx0 + bw2 - 1, by0 + 3, 0xFF0A0A0D);
+        // étincelles
+        for (int i = 0; i < 24; i++) {
+            if (sl[i] <= 0) continue;
+            sl[i] -= dt * 2.6f; spx[i] += svx[i] * dt; spy[i] += svy[i] * dt; svy[i] += 60 * dt;
+            int ex = Math.round(spx[i] - camX + BW / 2f), ey = Math.round(spy[i] - camY + BH * .55f);
+            fr(ex, ey, ex + 1, ey + 1, hsv(h1, .3f, 1f, (int) (Math.max(0, sl[i]) * 255)));
         }
-        if (cflash > 0) { p.setColor(Color.argb((int) (cflash * 110), 255, 255, 255)); c.drawRect(0, 0, w, h, p); cflash = Math.max(0, cflash - dt * 3f); }
 
-        fit(c, "Passés " + passed + (crashes > 0 ? "   Crashs " + crashes : ""), 24 * dp, 118 * dp, w * .6f, 15 * dp, 0xE6F4EFE8, false, false);
-        if (nameT > 0f) fit(c, manual ? "Tu joues !" : "Pilote auto — touche pour sauter", w / 2f, 140 * dp, w - 32 * dp, 12 * dp, Color.argb((int) (Math.min(1f, nameT) * 180), 244, 239, 232), false, true);
+        // le tampon est agrandi sans lissage : c'est ce qui donne l'effet pixel art
+        c.drawBitmap(pbmp, null, new Rect(0, 0, w, h), pxp);
+        p.setStyle(Paint.Style.FILL); p.setColor(0x77000000);
+        c.drawRoundRect(16 * dp, h - 222 * dp, w - 16 * dp, h - 104 * dp, 14 * dp, 14 * dp, p);
+        fit(c, "Pas " + steps + "   Pièces " + coins, 24 * dp, 118 * dp, w * .6f, 15 * dp, 0xE6F4EFE8, false, false);
+        if (nameT > 0f) fit(c, "Le parcours se trace avec la musique — touche pour avancer", w / 2f, 140 * dp, w - 32 * dp, 12 * dp, Color.argb((int) (Math.min(1f, nameT) * 180), 244, 239, 232), false, true);
         drawInfo(c, w / 2f, h - 190 * dp, w - 40 * dp, false, true);
     }
 
