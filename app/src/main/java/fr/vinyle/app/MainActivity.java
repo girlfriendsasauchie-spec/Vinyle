@@ -4,12 +4,17 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
 import android.view.WindowManager;
 
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements SensorEventListener {
+    private SensorManager sm;
     private NowPlaying np;
     private AudioAnalyzer an;
     private VisView view;
@@ -35,10 +40,23 @@ public class MainActivity extends Activity {
         super.onResume();
         hideBars();
         np.refresh();
+        sm = (SensorManager) getSystemService(SENSOR_SERVICE);
+        Sensor acc = sm == null ? null : sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        if (acc != null) sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME);
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) an.start();
     }
 
-    @Override protected void onPause() { super.onPause(); an.stop(); }
+    @Override protected void onPause() {
+        super.onPause(); an.stop();
+        if (sm != null) sm.unregisterListener(this);
+    }
+
+    @Override public void onSensorChanged(SensorEvent ev) {
+        if (view == null) return;
+        view.tiltX = ev.values[0] / 9.81f;
+        view.tiltY = ev.values[1] / 9.81f;
+    }
+    @Override public void onAccuracyChanged(Sensor s, int a) { }
 
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideBars(); }
 

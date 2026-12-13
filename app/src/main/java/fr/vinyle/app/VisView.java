@@ -19,8 +19,8 @@ import java.util.Random;
 public class VisView extends View {
     public Runnable onNeedAccess;
 
-    private static final String[] NAMES = {"Vinyle", "Particules", "Fil", "Spectre"};
-    private static final int NM = 4;
+    private static final String[] NAMES = {"Vinyle", "Particules", "Fil", "Spectre", "Cube", "Tunnel", "Orbe"};
+    private static final int NM = 7;
 
     private final NowPlaying np;
     private final AudioAnalyzer an;
@@ -54,7 +54,7 @@ public class VisView extends View {
     private float pluck, pluckV;
 
     // particules
-    private static final int NP = 260;
+    private static final int NP = 300;
     private final float[] px = new float[NP], py = new float[NP], pvx = new float[NP], pvy = new float[NP], pr = new float[NP],
             boom = new float[NP], dead = new float[NP], fade = new float[NP];
     private final int[] pc = new int[NP];
@@ -63,6 +63,39 @@ public class VisView extends View {
     private final int[] rh = new int[NR];
     private int nr = 0;
     private boolean inited;
+    private float shake;
+
+    // inclinaison du téléphone
+    public float tiltX, tiltY;
+    private float gx, gy;
+
+    // cube (type Geometry Dash)
+    private static final int MAXO = 14;
+    private final float[] ox = new float[MAXO], ow = new float[MAXO], oh = new float[MAXO];
+    private final int[] ot = new int[MAXO];
+    private int no = 0, passed = 0, crashes = 0;
+    private float cubeY, cubeVy, cubeRotBase, airT, tNow, lastArrival = -9, lastBeatT = -1, beatInterval = .5f, manualUntil, cflash, histAcc, vNow, scrollX;
+    private boolean onGround = true;
+    private final float[] hA = new float[48], hB = new float[48];
+    private static final int ND = 30;
+    private final float[] dsx = new float[ND], dsy = new float[ND], dvx = new float[ND], dvy = new float[ND], dl = new float[ND];
+    private static final int NTR = 26;
+    private final float[] trx = new float[NTR], try_ = new float[NTR], trl = new float[NTR];
+
+    // tunnel
+    private float tz, tcx = -1, tcy;
+    private static final int NS = 70;
+    private final float[] sa = new float[NS], sz = new float[NS];
+
+    // orbe
+    private static final int NO = 170;
+    private final float[] opx = new float[NO], opy = new float[NO], opz = new float[NO];
+    private final int[] oband = new int[NO];
+    private final float[] sxs = new float[NO], sys = new float[NO], sds = new float[NO];
+    private int[] pairA, pairB;
+    private int npairs;
+    private float orbRx = .35f, orbRy, orbVy, orbCx, orbCy, orbR, lx, ly;
+    private boolean orbInit;
 
     public VisView(Context c, NowPlaying np, AudioAnalyzer an) {
         super(c);
@@ -151,6 +184,12 @@ public class VisView extends View {
     private void tap(float x, float y) {
         if (y < 90 * dp && !np.hasAccess && onNeedAccess != null) { onNeedAccess.run(); return; }
         if (ctlA > .3f) {
+            if (y < 52 * dp) {
+                for (int i = 0; i < NM; i++) {
+                    float dxp = getWidth() / 2f + (i - (NM - 1) / 2f) * 18 * dp;
+                    if (Math.abs(x - dxp) < 12 * dp) { setMode(i); return; }
+                }
+            }
             int hit = hitControl(x, y, getWidth(), getHeight());
             if (hit == 1) { np.prev(); ctlT = 4f; return; }
             if (hit == 2) { np.playPause(); ctlT = 4f; return; }
@@ -158,6 +197,11 @@ public class VisView extends View {
             if (hit == 4) { vibOn = !vibOn; ctlT = 4f; return; }
             ctlT = 0f;
         } else ctlT = 4f;
+    }
+
+    private void manualJump() {
+        manualUntil = tNow + 4f;
+        if (onGround) { cubeVy = 3200 * dp * .55f / 2; onGround = false; airT = 0; }
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
@@ -169,12 +213,15 @@ public class VisView extends View {
                     drag = 2; seekPrev = seekAt(x);
                 } else if (mode == 0 && discR > 0 && Math.hypot(x - discX, y - discY) < discR) {
                     drag = 1; lastA = (float) Math.atan2(y - discY, x - discX); scratchAcc = 0;
+                } else if (mode == 6 && orbR > 0 && Math.hypot(x - orbCx, y - orbCy) < orbR * 1.35f) {
+                    drag = 3; lx = x; ly = y;
                 }
                 break;
             case MotionEvent.ACTION_MOVE:
                 tx = x; ty = y;
                 if (Math.abs(x - dx0) > 12 * dp || Math.abs(y - dy0) > 12 * dp) moved = true;
                 if (drag == 2) { seekPrev = seekAt(x); ctlT = 4f; }
+                else if (drag == 3) { orbRy += (x - lx) * .012f; orbRx += (y - ly) * .012f; orbVy = (x - lx) * .012f * 30f; lx = x; ly = y; }
                 else if (drag == 1) {
                     float a = (float) Math.atan2(y - discY, x - discX);
                     float d = (float) Math.toDegrees(a - lastA);
@@ -186,14 +233,17 @@ public class VisView extends View {
             case MotionEvent.ACTION_UP:
                 touching = false;
                 if (drag == 2) { np.seekTo((long) seekPrev); seekPrev = -1; }
+                else if (drag == 3) { /* rotation de l'orbe : rien d'autre */ }
                 else if (drag == 1 && Math.abs(scratchAcc) > 10) {
                     long t = np.position() + (long) (scratchAcc / 360f * 12000);
                     if (np.duration() > 0) t = Math.min(t, np.duration());
                     np.seekTo(t);
                 } else if (moved && Math.abs(x - dx0) > 70 * dp && Math.abs(x - dx0) > Math.abs(y - dy0)) setMode(mode + (x < dx0 ? 1 : -1));
-                else if (!moved || drag == 1) tap(x, y);
+                else if (!moved || drag == 1) {
+                    if (mode == 4 && y < getHeight() - 140 * dp && y > 60 * dp && !(ctlA > .3f && hitControl(x, y, getWidth(), getHeight()) > 0)) manualJump();
+                    else tap(x, y);
+                }
                 drag = 0; scratchAcc = 0;
-                if (mode == 2) pluckV += (ty - getHeight() * .44f) * .0f;
                 break;
             case MotionEvent.ACTION_CANCEL:
                 touching = false; drag = 0; seekPrev = -1; scratchAcc = 0;
@@ -227,7 +277,7 @@ public class VisView extends View {
         nameT = Math.max(0f, nameT - dt);
         ctlT = Math.max(0f, ctlT - dt);
         ctlA += ((ctlT > 0 ? 1f : 0f) - ctlA) * Math.min(1, dt * 8);
-        barW = 0; discR = 0;
+        barW = 0; discR = 0; orbR = 0;
 
         // fond : pochette floutée + halos de couleur
         c.drawColor(0xFF0A0A0D);
@@ -248,7 +298,10 @@ public class VisView extends View {
         if (mode == 0) drawVinyl(c, w, h, dt);
         else if (mode == 1) drawParticles(c, w, h, dt);
         else if (mode == 2) drawWire(c, w, h, dt);
-        else drawSpectrum(c, w, h, dt);
+        else if (mode == 3) drawSpectrum(c, w, h, dt);
+        else if (mode == 4) drawCube(c, w, h, dt);
+        else if (mode == 5) drawTunnel(c, w, h, dt);
+        else drawOrb(c, w, h, dt);
 
         if (va < 1f) { p.setStyle(Paint.Style.FILL); p.setColor(Color.argb((int) ((1 - va) * 255), 10, 10, 13)); c.drawRect(0, 0, w, h, p); }
         drawControls(c, w, h);
@@ -455,17 +508,29 @@ public class VisView extends View {
         rx[nr] = x; ry[nr] = y; rr[nr] = 0;
         float k = .6f + Math.min(1f, an.bass) * .5f;
         rmax[nr] = (strong ? big * .9f : big * .45f) * (strong ? 1f : k);
-        rsp[nr] = strong ? big * 1.5f : big * .95f;
+        rsp[nr] = strong ? big * 1.1f : big * .8f;
         rs[nr] = strong ? 1f : .55f;
         rh[nr] = (beatIdx % 2 == 0) ? 1 : 0;
         nr++;
     }
 
     private void drawParticles(Canvas c, int w, int h, float dt) {
+        gx += (tiltX - gx) * Math.min(1, dt * 4); gy += (tiltY - gy) * Math.min(1, dt * 4);
         if (beatNow) {
             boolean strong = beatIdx % 4 == 1;
             addRing(strong ? w / 2f : rnd.nextFloat() * w, strong ? h / 2f : rnd.nextFloat() * h, strong, w, h);
+            float kick = (strong ? 170 : 90) * dp;
+            for (int i = 0; i < NP; i++) {
+                if (dead[i] > 0) continue;
+                float dx = px[i] - w / 2f, dy = py[i] - h / 2f, d = (float) Math.sqrt(dx * dx + dy * dy);
+                if (d < 1) d = 1;
+                pvx[i] += dx / d * kick; pvy[i] += dy / d * kick;
+            }
+            shake = strong ? 1f : .45f;
         }
+        shake = Math.max(0, shake - dt * 4);
+        c.save();
+        if (shake > 0) c.translate((rnd.nextFloat() - .5f) * 16 * dp * shake, (rnd.nextFloat() - .5f) * 16 * dp * shake);
         float treb = Math.min(1f, an.treble);
         p.setStyle(Paint.Style.STROKE);
         for (int k = nr - 1; k >= 0; k--) {
@@ -475,49 +540,61 @@ public class VisView extends View {
                 for (int j = k; j < nr - 1; j++) { rx[j] = rx[j + 1]; ry[j] = ry[j + 1]; rr[j] = rr[j + 1]; rmax[j] = rmax[j + 1]; rsp[j] = rsp[j + 1]; rs[j] = rs[j + 1]; rh[j] = rh[j + 1]; }
                 nr--; continue;
             }
-            p.setStrokeWidth((2 + 10 * al) * dp);
-            p.setColor(hsv(rh[k] == 1 ? h1 : h2, .8f, 1f, (int) (al * 180)));
+            p.setStrokeWidth((10 + 34 * al) * dp);
+            p.setColor(hsv(rh[k] == 1 ? h1 : h2, .8f, 1f, (int) (al * 70)));
+            c.drawCircle(rx[k], ry[k], rr[k], p);
+            p.setStrokeWidth((2 + 8 * al) * dp);
+            p.setColor(hsv(rh[k] == 1 ? h1 : h2, .35f, 1f, (int) (al * 230)));
             c.drawCircle(rx[k], ry[k], rr[k], p);
         }
-        // le doigt repousse les particules
         float fr = 150 * dp;
         if (touching) {
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * dp); p.setColor(hsv(h2, .5f, 1f, 110));
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * dp); p.setColor(hsv(h2, .5f, 1f, 130));
             c.drawCircle(tx, ty, fr * (.55f + .1f * (float) Math.sin(wph * 3)), p);
         }
         wph += dt;
-        p.setStyle(Paint.Style.FILL);
         for (int i = 0; i < NP; i++) {
             if (dead[i] > 0) { dead[i] -= dt; if (dead[i] <= 0) respawn(i, w, h, false); continue; }
+            pvx[i] += gx * 160 * dp * dt; pvy[i] += (gy - .6f) * 160 * dp * dt;
             if (touching) {
                 float dx = px[i] - tx, dy = py[i] - ty, d = (float) Math.sqrt(dx * dx + dy * dy);
-                if (d < fr && d > 1) { float f = (1 - d / fr) * 1400 * dp * dt; pvx[i] += dx / d * f; pvy[i] += dy / d * f; }
+                if (d < fr && d > 1) { float f = (1 - d / fr) * 1600 * dp * dt; pvx[i] += dx / d * f; pvy[i] += dy / d * f; }
             }
             if (boom[i] <= 0) {
                 for (int j = 0; j < nr; j++) {
                     float dx = px[i] - rx[j], dy = py[i] - ry[j], d = (float) Math.sqrt(dx * dx + dy * dy);
-                    if (Math.abs(d - rr[j]) < 14 * dp + rsp[j] * dt) {
-                        float f = (180 + rnd.nextFloat() * 320) * dp * rs[j], dd = d == 0 ? 1 : d;
-                        pvx[i] += dx / dd * f; pvy[i] += dy / dd * f; boom[i] = .5f; break;
+                    if (Math.abs(d - rr[j]) < 24 * dp + rsp[j] * dt) {
+                        float f = (420 + rnd.nextFloat() * 700) * dp * rs[j], dd = d == 0 ? 1 : d;
+                        pvx[i] += dx / dd * f; pvy[i] += dy / dd * f; boom[i] = .9f; break;
                     }
                 }
             }
-            if (boom[i] > 0) { boom[i] -= dt; if (boom[i] <= 0) { dead[i] = .4f + rnd.nextFloat() * 1.2f; continue; } }
+            if (boom[i] > 0) { boom[i] -= dt; if (boom[i] <= 0) { dead[i] = .3f + rnd.nextFloat() * 1.0f; continue; } }
             px[i] += pvx[i] * dt; py[i] += pvy[i] * dt;
-            float fk = boom[i] > 0 ? .985f : .992f;
+            float fk = boom[i] > 0 ? .975f : .992f;
             pvx[i] *= fk; pvy[i] *= fk;
             float spd = (float) Math.hypot(pvx[i], pvy[i]);
             if (spd < 10 * dp && boom[i] <= 0) { float a = rnd.nextFloat() * 6.28f; pvx[i] += (float) Math.cos(a) * 6 * dp; pvy[i] += (float) Math.sin(a) * 6 * dp; }
             if (px[i] < -20) px[i] = w + 20; else if (px[i] > w + 20) px[i] = -20;
             if (py[i] < -20) py[i] = h + 20; else if (py[i] > h + 20) py[i] = -20;
             fade[i] = Math.min(1f, fade[i] + dt * 1.5f);
-            float bk = boom[i] > 0 ? boom[i] / .5f : 0;
-            float r = pr[i] * (1 + treb * .5f + bk * 2.2f);
+            float bk = boom[i] > 0 ? boom[i] / .9f : 0;
+            float r = pr[i] * (1 + treb * .6f + beatFlash * .9f + bk * 3.5f);
             float hue = pc[i] == 1 ? h2 : h1;
-            if (bk > 0) p.setColor(hsv(hue, 1f - bk * .4f, 1f, (int) (255 * fade[i] * (.4f + bk * .6f))));
-            else p.setColor(hsv(hue, .85f, .95f, (int) (255 * fade[i] * (.4f + treb * .4f))));
+            if (spd > 30 * dp) {
+                p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
+                p.setStrokeWidth(Math.max(1.5f * dp, r * .8f));
+                p.setColor(hsv(hue, .8f, 1f, (int) (fade[i] * (60 + 160 * bk))));
+                c.drawLine(px[i], py[i], px[i] - pvx[i] * .06f, py[i] - pvy[i] * .06f, p);
+                p.setStrokeCap(Paint.Cap.BUTT);
+            }
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(hsv(hue, .9f, 1f, (int) (fade[i] * (35 + treb * 50 + beatFlash * 60 + bk * 130))));
+            c.drawCircle(px[i], py[i], r * (2.3f + bk), p);
+            p.setColor(hsv(hue, 1f - bk * .8f, 1f, (int) (255 * fade[i] * (.55f + beatFlash * .3f + bk * .45f))));
             c.drawCircle(px[i], py[i], r, p);
         }
+        c.restore();
         drawInfo(c, w / 2f, h - 190 * dp, w - 40 * dp, false, true);
     }
 
@@ -583,5 +660,298 @@ public class VisView extends View {
             c.drawRoundRect(x + bw * .15f, py2, x + bw * .85f, py2 + 3 * dp, 2 * dp, 2 * dp, p);
         }
         drawInfo(c, w / 2f, h - 190 * dp, w - 40 * dp, false, true);
+    }
+
+    // ---------- vue 5 : cube (type Geometry Dash, niveau généré par la musique) ----------
+    private void removeObs(int i) {
+        for (int j = i; j < no - 1; j++) { ox[j] = ox[j + 1]; ow[j] = ow[j + 1]; oh[j] = oh[j + 1]; ot[j] = ot[j + 1]; }
+        no--;
+    }
+
+    private void drawCube(Canvas c, int w, int h, float dt) {
+        float gnd = h * .68f, cs = 34 * dp, cubeX = w * .24f;
+        float vT = np.playing ? Math.max(260 * dp, w * .8f) : 0f;
+        vNow += (vT - vNow) * Math.min(1, dt * 3);
+        tNow += dt;
+        scrollX += vNow * dt;
+        float g = 3200 * dp, tAir = .55f, vJ = g * tAir / 2;
+
+        // relief généré par la musique : grave = montagnes proches, aigu = crêtes lointaines
+        histAcc += dt;
+        while (histAcc >= .08f) {
+            histAcc -= .08f;
+            System.arraycopy(hA, 1, hA, 0, 47); System.arraycopy(hB, 1, hB, 0, 47);
+            hA[47] = bassS; hB[47] = Math.min(1f, an.mid * .6f + an.treble * .8f);
+        }
+        float frac = histAcc / .08f, colW = w / 46f;
+        p.setStyle(Paint.Style.FILL);
+        for (int layer = 1; layer >= 0; layer--) {
+            float[] hs = layer == 0 ? hA : hB;
+            float amp = layer == 0 ? h * .30f : h * .20f;
+            path.reset(); path.moveTo(-colW * 2, gnd);
+            for (int i = 0; i < 48; i++) path.lineTo((i - frac) * colW, gnd - 12 * dp - hs[i] * amp);
+            path.lineTo(w + colW * 2, gnd); path.close();
+            p.setColor(hsv(layer == 0 ? h1 : h2, .6f, layer == 0 ? .30f : .42f, layer == 0 ? 170 : 120));
+            c.drawPath(path, p);
+        }
+        // sol
+        p.setColor(hsv(h1, .5f, .13f + beatFlash * .08f, 255));
+        c.drawRect(0, gnd, w, h, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1f * dp); p.setColor(hsv(h2, .5f, 1f, 45));
+        float tile = 64 * dp, off = scrollX % tile;
+        for (float x = -off; x < w; x += tile) c.drawLine(x, gnd, x - 40 * dp, h, p);
+        p.setStrokeWidth(3 * dp); p.setColor(hsv(h2, .5f + beatFlash * .3f, 1f, 255));
+        c.drawLine(0, gnd, w, gnd, p);
+
+        // niveau : un obstacle par temps fort, calé pour arriver sur un temps de la grille
+        if (beatNow && np.playing) {
+            if (lastBeatT > 0) {
+                float gap = tNow - lastBeatT;
+                if (gap > .25f && gap < 1.4f && (Math.abs(gap - beatInterval) < beatInterval * .4f || an.beatCount < 5)) beatInterval += (gap - beatInterval) * .3f;
+            }
+            lastBeatT = tNow;
+            float vv = Math.max(260 * dp, w * .8f);
+            int kk = (int) Math.ceil((w + 40 * dp - cubeX) / (vv * beatInterval));
+            float arrival = tNow + kk * beatInterval;
+            if (arrival - lastArrival >= .65f && no < MAXO) {
+                lastArrival = arrival;
+                int t; float bw, bh;
+                float bb = an.bass, mm = an.mid, tt = an.treble;
+                if (bb > .7f) { t = rnd.nextBoolean() ? 0 : 4; }
+                else if (tt > mm) t = 3;
+                else t = rnd.nextBoolean() ? 1 : 2;
+                switch (t) {
+                    case 0: bw = 40 * dp; bh = (44 + bb * 18) * dp; break;
+                    case 1: bw = 34 * dp; bh = 34 * dp; break;
+                    case 2: bw = 68 * dp; bh = 34 * dp; break;
+                    case 3: bw = 78 * dp; bh = 26 * dp; break;
+                    default: bw = 44 * dp; bh = 58 * dp; break;
+                }
+                ox[no] = cubeX + vv * kk * beatInterval; ow[no] = bw; oh[no] = bh; ot[no] = t; no++;
+            }
+        }
+        for (int i = no - 1; i >= 0; i--) {
+            ox[i] -= vNow * dt;
+            if (ox[i] + ow[i] / 2 < cubeX - cs) { passed++; removeObs(i); }
+        }
+
+        // pilote automatique (jusqu'à ce que tu touches l'écran)
+        boolean manual = tNow < manualUntil;
+        if (!manual && onGround && np.playing) {
+            for (int i = 0; i < no; i++) {
+                float d = ox[i] - cubeX;
+                if (d > -cs && d <= vNow * tAir / 2 + 6 * dp) { cubeVy = vJ; onGround = false; airT = 0; break; }
+            }
+        }
+        if (!onGround) {
+            cubeVy -= g * dt; cubeY += cubeVy * dt; airT += dt;
+            if (cubeY <= 0) { cubeY = 0; cubeVy = 0; onGround = true; cubeRotBase += 90; }
+        }
+        float rot = onGround ? cubeRotBase : cubeRotBase + 90 * Math.min(1f, airT / tAir);
+
+        // collisions
+        for (int i = 0; i < no; i++) {
+            if (Math.abs(ox[i] - cubeX) < (ow[i] + cs) / 2 * .82f && cubeY < oh[i] * .85f) {
+                cflash = 1f; crashes++;
+                for (int d = 0; d < ND; d++) {
+                    dsx[d] = cubeX; dsy[d] = gnd - cubeY - cs / 2;
+                    float a = rnd.nextFloat() * 6.28f, sp = (120 + rnd.nextFloat() * 420) * dp;
+                    dvx[d] = (float) Math.cos(a) * sp; dvy[d] = (float) Math.sin(a) * sp - 200 * dp; dl[d] = 1f;
+                }
+                removeObs(i); cubeY = 0; cubeVy = 0; onGround = true; cubeRotBase = Math.round(rot / 90f) * 90f;
+                manualUntil = 0;
+                break;
+            }
+        }
+
+        // obstacles
+        p.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = 0; i < no; i++) {
+            float cx = ox[i], bw = ow[i], bh = oh[i] * (1 + .12f * beatFlash);
+            int t = ot[i];
+            int fillc = hsv(h2, .85f, 1f, 255), glowc = hsv(h2, .85f, 1f, 55);
+            if (t == 0) {
+                p.setStyle(Paint.Style.FILL); p.setColor(glowc); c.drawRect(cx - bw / 2 - 5 * dp, gnd - bh - 5 * dp, cx + bw / 2 + 5 * dp, gnd, p);
+                p.setColor(fillc); c.drawRect(cx - bw / 2, gnd - bh, cx + bw / 2, gnd, p);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.5f * dp); p.setColor(0xCCFFFFFF); c.drawRect(cx - bw / 2 + 5 * dp, gnd - bh + 5 * dp, cx + bw / 2 - 5 * dp, gnd - 5 * dp, p);
+            } else {
+                int n = t == 2 ? 2 : (t == 3 ? 3 : 1);
+                float sw = bw / n;
+                for (int k = 0; k < n; k++) {
+                    float x0 = cx - bw / 2 + k * sw;
+                    path.reset(); path.moveTo(x0 - 3 * dp, gnd); path.lineTo(x0 + sw / 2, gnd - bh - 6 * dp); path.lineTo(x0 + sw + 3 * dp, gnd); path.close();
+                    p.setStyle(Paint.Style.FILL); p.setColor(glowc); c.drawPath(path, p);
+                    path.reset(); path.moveTo(x0, gnd); path.lineTo(x0 + sw / 2, gnd - bh); path.lineTo(x0 + sw, gnd); path.close();
+                    p.setColor(fillc); c.drawPath(path, p);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2f * dp); p.setColor(0xCCFFFFFF); c.drawPath(path, p);
+                }
+            }
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+
+        // traînée du cube
+        for (int i = 0; i < NTR; i++) { trx[i] -= vNow * dt; trl[i] -= dt * 2.4f; }
+        if (np.playing) {
+            for (int i = NTR - 1; i > 0; i--) { trx[i] = trx[i - 1]; try_[i] = try_[i - 1]; trl[i] = trl[i - 1]; }
+            trx[0] = cubeX; try_[0] = gnd - cubeY - cs / 2; trl[0] = 1f;
+        }
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < NTR; i++) {
+            if (trl[i] <= 0) continue;
+            float sz2 = cs * .35f * trl[i];
+            p.setColor(hsv(h1, .8f, 1f, (int) (trl[i] * 120)));
+            c.drawRect(trx[i] - sz2, try_[i] - sz2, trx[i] + sz2, try_[i] + sz2, p);
+        }
+        // cube
+        c.save();
+        c.translate(cubeX, gnd - cubeY - cs / 2);
+        c.rotate(rot);
+        p.setStyle(Paint.Style.FILL); p.setColor(hsv(h1, .8f, 1f, 70));
+        c.drawRect(-cs / 2 - 6 * dp, -cs / 2 - 6 * dp, cs / 2 + 6 * dp, cs / 2 + 6 * dp, p);
+        p.setColor(hsv(h1, .75f, 1f, 255));
+        c.drawRect(-cs / 2, -cs / 2, cs / 2, cs / 2, p);
+        p.setColor(hsv(h2, .9f, .9f, 255));
+        c.drawRect(-cs * .28f, -cs * .28f, cs * .28f, cs * .28f, p);
+        p.setColor(0xFF0A0A0D);
+        c.drawRect(-cs * .2f, -cs * .12f, -cs * .04f, cs * .04f, p);
+        c.drawRect(cs * .04f, -cs * .12f, cs * .2f, cs * .04f, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.5f * dp); p.setColor(0xFFFFFFFF);
+        c.drawRect(-cs / 2, -cs / 2, cs / 2, cs / 2, p);
+        c.restore();
+
+        // éclats de crash
+        p.setStyle(Paint.Style.FILL);
+        for (int d = 0; d < ND; d++) {
+            if (dl[d] <= 0) continue;
+            dl[d] -= dt * 1.6f; dvy[d] += 1600 * dp * dt; dsx[d] += dvx[d] * dt; dsy[d] += dvy[d] * dt;
+            p.setColor(hsv(h1, .7f, 1f, (int) (Math.max(0, dl[d]) * 255)));
+            float sz2 = 5 * dp * Math.max(0, dl[d]);
+            c.drawRect(dsx[d] - sz2, dsy[d] - sz2, dsx[d] + sz2, dsy[d] + sz2, p);
+        }
+        if (cflash > 0) { p.setColor(Color.argb((int) (cflash * 110), 255, 255, 255)); c.drawRect(0, 0, w, h, p); cflash = Math.max(0, cflash - dt * 3f); }
+
+        fit(c, "Passés " + passed + (crashes > 0 ? "   Crashs " + crashes : ""), 24 * dp, 118 * dp, w * .6f, 15 * dp, 0xE6F4EFE8, false, false);
+        if (nameT > 0f) fit(c, manual ? "Tu joues !" : "Pilote auto — touche pour sauter", w / 2f, 140 * dp, w - 32 * dp, 12 * dp, Color.argb((int) (Math.min(1f, nameT) * 180), 244, 239, 232), false, true);
+        drawInfo(c, w / 2f, h - 190 * dp, w - 40 * dp, false, true);
+    }
+
+    // ---------- vue 6 : tunnel ----------
+    private void drawTunnel(Canvas c, int w, int h, float dt) {
+        gx += (tiltX - gx) * Math.min(1, dt * 4); gy += (tiltY - gy) * Math.min(1, dt * 4);
+        if (tcx < 0) { tcx = w / 2f; tcy = h * .42f; for (int i = 0; i < NS; i++) { sa[i] = rnd.nextFloat() * 6.283f; sz[i] = rnd.nextFloat(); } }
+        float fx = touching ? (tx - w / 2f) / w : 0f, fy = touching ? (ty - h / 2f) / h : 0f;
+        float gtx = w / 2f + (gx * .6f + fx) * w * .22f, gty = h * .42f + ((gy - .6f) * .8f + fy) * h * .16f;
+        tcx += (gtx - tcx) * Math.min(1, dt * 5); tcy += (gty - tcy) * Math.min(1, dt * 5);
+        float lv = Math.min(1f, an.level * 6f);
+        tz += dt * (np.playing ? .10f + lv * .55f + bassS * .22f : .03f);
+        float maxR = (float) Math.hypot(w, h) * .62f;
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new RadialGradient(tcx, tcy, maxR * .35f, hsv(h2, .8f, 1f, (int) (50 + 130 * bassS + 60 * beatFlash)), 0, Shader.TileMode.CLAMP));
+        c.drawCircle(tcx, tcy, maxR * .35f, p);
+        p.setShader(null);
+        // étoiles qui filent
+        p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = 0; i < NS; i++) {
+            sz[i] += dt * (.25f + lv * 1.6f + bassS * .5f);
+            if (sz[i] > 1f) { sz[i] = 0; sa[i] = rnd.nextFloat() * 6.283f; }
+            float z0 = Math.max(0, sz[i] - .05f - lv * .08f), z1 = sz[i];
+            float r0 = maxR * z0 * z0, r1 = maxR * z1 * z1;
+            p.setStrokeWidth((1 + 2.5f * z1) * dp);
+            p.setColor(hsv(h1 + (h2 - h1) * z1, .3f, 1f, (int) (255 * Math.min(1f, z1 * 1.5f))));
+            c.drawLine(tcx + (float) Math.cos(sa[i]) * r0, tcy + (float) Math.sin(sa[i]) * r0, tcx + (float) Math.cos(sa[i]) * r1, tcy + (float) Math.sin(sa[i]) * r1, p);
+        }
+        // anneaux hexagonaux qui viennent vers toi
+        int NRG = 16, sides = 6;
+        for (int i = 0; i < NRG; i++) {
+            float z = ((i / (float) NRG) + tz) % 1f, zz = z * z;
+            float r = maxR * zz;
+            float cxi = w / 2f * zz + tcx * (1 - zz), cyi = h / 2f * zz + tcy * (1 - zz);
+            float rot = tz * 2.2f + gx * .6f + i * .05f;
+            path.reset();
+            for (int j = 0; j <= sides; j++) {
+                float rv = r * (1f + .30f * bs[(j * 5 + i) % 32] + beatFlash * .16f * (1 - z));
+                double a = rot + j * 6.2832 / sides;
+                float x = cxi + (float) Math.cos(a) * rv, y = cyi + (float) Math.sin(a) * rv;
+                if (j == 0) path.moveTo(x, y); else path.lineTo(x, y);
+            }
+            int a0 = (int) (255 * Math.min(1f, z / .15f));
+            float hue = h1 + (h2 - h1) * z;
+            p.setStrokeWidth((4 + 14 * z) * dp); p.setColor(hsv(hue, .85f, 1f, a0 / 6));
+            c.drawPath(path, p);
+            p.setStrokeWidth((1 + 5 * z) * dp); p.setColor(hsv(hue, .6f, 1f, a0));
+            c.drawPath(path, p);
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+        drawInfo(c, w / 2f, h - 190 * dp, w - 40 * dp, false, true);
+    }
+
+    // ---------- vue 7 : orbe 3D filaire ----------
+    private void initOrb() {
+        for (int i = 0; i < NO; i++) {
+            float y = 1f - 2f * (i + .5f) / NO, r = (float) Math.sqrt(1 - y * y), th = i * 2.3999632f;
+            opx[i] = (float) Math.cos(th) * r; opy[i] = y; opz[i] = (float) Math.sin(th) * r;
+            oband[i] = Math.min(31, (int) ((y * .5f + .5f) * 32));
+        }
+        boolean[][] seen = new boolean[NO][NO];
+        int[] pa = new int[NO * 3], pb = new int[NO * 3];
+        int n = 0;
+        for (int i = 0; i < NO; i++) {
+            int[] best = {-1, -1, -1}; float[] bd = {1e9f, 1e9f, 1e9f};
+            for (int j = 0; j < NO; j++) {
+                if (j == i) continue;
+                float dx = opx[i] - opx[j], dy = opy[i] - opy[j], dz = opz[i] - opz[j], d = dx * dx + dy * dy + dz * dz;
+                for (int k = 0; k < 3; k++) {
+                    if (d < bd[k]) { for (int m = 2; m > k; m--) { bd[m] = bd[m - 1]; best[m] = best[m - 1]; } bd[k] = d; best[k] = j; break; }
+                }
+            }
+            for (int k = 0; k < 3; k++) {
+                int j = best[k]; if (j < 0) continue;
+                int a = Math.min(i, j), b = Math.max(i, j);
+                if (seen[a][b]) continue;
+                seen[a][b] = true; pa[n] = a; pb[n] = b; n++;
+            }
+        }
+        pairA = pa; pairB = pb; npairs = n; orbInit = true;
+    }
+
+    private void drawOrb(Canvas c, int w, int h, float dt) {
+        if (!orbInit) initOrb();
+        gx += (tiltX - gx) * Math.min(1, dt * 4); gy += (tiltY - gy) * Math.min(1, dt * 4);
+        boolean land = w > h;
+        orbCx = land ? w * .32f : w / 2f; orbCy = land ? h / 2f : h * .38f; orbR = Math.min(w, h) * .30f;
+        if (drag != 3) { orbRy += (orbVy + .35f + gx * .5f) * dt; orbVy *= Math.max(0, 1 - dt * 1.5f); }
+        float tgtX = .35f + (gy - .6f) * .5f;
+        if (drag != 3) orbRx += (tgtX - orbRx) * Math.min(1, dt * 2);
+        float cy = (float) Math.cos(orbRy), sy = (float) Math.sin(orbRy), cx = (float) Math.cos(orbRx), sx = (float) Math.sin(orbRx);
+        float pulse = 1f + beatFlash * .08f + bassS * .06f;
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new RadialGradient(orbCx, orbCy, orbR * 1.1f, hsv(h1, .8f, 1f, (int) (40 + 120 * bassS + 50 * beatFlash)), 0, Shader.TileMode.CLAMP));
+        c.drawCircle(orbCx, orbCy, orbR * 1.1f, p);
+        p.setShader(null);
+        for (int i = 0; i < NO; i++) {
+            float r = 1f + .42f * bs[oband[i]];
+            float x1 = opx[i] * cy + opz[i] * sy, z1 = -opx[i] * sy + opz[i] * cy;
+            float y2 = opy[i] * cx - z1 * sx, z2 = opy[i] * sx + z1 * cx;
+            float persp = 1f / (1f - z2 * .28f);
+            sxs[i] = orbCx + x1 * r * orbR * pulse * persp; sys[i] = orbCy + y2 * r * orbR * pulse * persp; sds[i] = (z2 + 1f) / 2f;
+        }
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.4f * dp);
+        for (int k = 0; k < npairs; k++) {
+            int a = pairA[k], b = pairB[k];
+            float d = (sds[a] + sds[b]) / 2f;
+            float act = Math.max(bs[oband[a]], bs[oband[b]]);
+            p.setColor(hsv(h1 + (h2 - h1) * oband[a] / 31f, .75f, 1f, (int) (25 + 95 * d + 110 * act)));
+            c.drawLine(sxs[a], sys[a], sxs[b], sys[b], p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < NO; i++) {
+            float act = bs[oband[i]];
+            p.setColor(hsv(h1 + (h2 - h1) * oband[i] / 31f, .55f, 1f, (int) (60 + 195 * sds[i])));
+            c.drawCircle(sxs[i], sys[i], (1.2f + 2.6f * sds[i] + 3f * act) * dp, p);
+        }
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth((1.5f + 3 * beatFlash) * dp); p.setColor(hsv(h2, .6f, 1f, (int) (50 + 140 * beatFlash)));
+        c.drawCircle(orbCx, orbCy, orbR * (1.45f + beatFlash * .12f), p);
+        if (land) drawInfo(c, w * .56f, h * .40f, w * .38f, true, false);
+        else drawInfo(c, w / 2f, h - 190 * dp, w - 40 * dp, false, true);
     }
 }
