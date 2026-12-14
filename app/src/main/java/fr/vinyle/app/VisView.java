@@ -886,6 +886,7 @@ public class VisView extends View {
 
         // agrandi sans lissage, par un multiple entier de pixels, donc net
         int ox = (w - BW * PS) / 2, oy = (h - BH * PS) / 2;
+        pxp.setColor(0xFFFFFFFF); pxp.setAlpha(255);
         c.drawBitmap(pbmp, null, new Rect(ox, oy, ox + BW * PS, oy + BH * PS), pxp);
         p.setStyle(Paint.Style.FILL); p.setColor(0x77000000);
         c.drawRoundRect(16 * dp, h - 222 * dp, w - 16 * dp, h - 104 * dp, 14 * dp, 14 * dp, p);
