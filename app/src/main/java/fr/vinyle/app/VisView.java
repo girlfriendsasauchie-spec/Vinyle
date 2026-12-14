@@ -19,7 +19,7 @@ import java.util.Random;
 public class VisView extends View {
     public Runnable onNeedAccess;
 
-    private static final String[] NAMES = {"Vinyle", "Particules", "Fil", "Spectre", "Cube", "Tunnel", "Orbe"};
+    private static final String[] NAMES = {"Vinyle", "Particules", "Fil", "Spectre", "Ascension", "Tunnel", "Orbe"};
     private static final int NM = 7;
 
     private final NowPlaying np;
@@ -77,23 +77,23 @@ public class VisView extends View {
     private float cubeY, cubeVy, cubeRotBase, airT, tNow, lastArrival = -9, lastBeatT = -1, beatInterval = .5f, manualUntil, cflash, histAcc, vNow, scrollX;
     private boolean onGround = true;
 
-    // parcours pixel art
-    private static final int MAXC = 2400, TS = 11;
-    private final int[] pcx = new int[MAXC], pcy = new int[MAXC];
-    private final byte[] ptype = new byte[MAXC];
-    private final float[] chue = new float[MAXC], lit = new float[MAXC];
-    private final boolean[] pcoin = new boolean[MAXC];
-    private int pn = 0, ci = 0, pdir = 0, steps = 0, coins = 0, hopFrom, hopTo;
-    private boolean hopping, hopReq, pinit;
-    private float hopU, hopDur = .3f, camX, camY, squash;
-    private final java.util.HashSet<Integer> visited = new java.util.HashSet<>();
+    // ascension pixel art (plateformeur qui se joue tout seul)
+    private static final int MAXP = 400, TS = 8;
+    private final float[] plx = new float[MAXP], ply = new float[MAXP], plw = new float[MAXP], plhue = new float[MAXP], plflash = new float[MAXP];
+    private final byte[] pls = new byte[MAXP];
+    private final boolean[] plb = new boolean[MAXP];
+    private int pn = 0, ci = 0, berries = 0, jumps = 0, hopTarget, shx, shy, BW, BH, PS;
+    private float heroX, heroY, hopU, hopDur = .35f, hx0, hy0, hx1, hy1, hArc, camX, camY, squash, shakeP, faceDir = 1, blinkT;
+    private boolean hopping, hopDash, hopReq, pinit;
+    private final float[] scx = new float[7], scy = new float[7];
+    private final float[] ghx = new float[6], ghy = new float[6], ghl = new float[6];
     private Bitmap pbmp;
     private Canvas pbc;
-    private int BW, BH;
     private final Paint pxp = new Paint();
-    private final float[] stx = new float[70], sty = new float[70];
-    private final float[] spx = new float[24], spy = new float[24], svx = new float[24], svy = new float[24], sl = new float[24];
-    private static final int[] DX = {1, 0, -1, 0}, DY = {0, -1, 0, 1};
+    private final float[] stx = new float[70], sty = new float[70], snx = new float[70], sny = new float[70];
+    private static final int NSP = 36;
+    private final float[] spx = new float[NSP], spy = new float[NSP], svx = new float[NSP], svy = new float[NSP], sl = new float[NSP];
+    private final int[] spc = new int[NSP];
     private final float[] hA = new float[48], hB = new float[48];
     private static final int ND = 30;
     private final float[] dsx = new float[ND], dsy = new float[ND], dvx = new float[ND], dvy = new float[ND], dl = new float[ND];
@@ -677,60 +677,60 @@ public class VisView extends View {
         drawInfo(c, w / 2f, h - 190 * dp, w - 40 * dp, false, true);
     }
 
-    // ---------- vue 5 : parcours en pixel art, tracé par la musique ----------
-    private int vk(int x, int y) { return (x + 3000) * 8000 + (y + 3000); }
+    // ---------- vue 5 : ascension en pixel art, générée par la musique ----------
     private int hs(float h, float sat, float v) { return hsv(h, sat, v, 255); }
     private void fr(int x0, int y0, int x1, int y1, int col) { pxp.setColor(col); pbc.drawRect(x0, y0, x1, y1, pxp); }
+    private int sxp(float wx) { return Math.round(wx - camX + BW / 2f) + shx; }
+    private int syp(float wy) { return Math.round(wy - camY + BH * .62f) + shy; }
 
-    private void resetPath(int sx, int sy) {
-        visited.clear();
-        pcx[0] = sx; pcy[0] = sy; ptype[0] = 0; chue[0] = h1; lit[0] = 1; pcoin[0] = false; pn = 1; ci = 0; hopping = false;
-        visited.add(vk(sx, sy));
-        for (int i = 0; i < 8; i++) genCell();
-    }
+    private float landX(int i) { return plx[i] + (pls[i] == 1 ? plw[i] * .25f : (pls[i] == 2 ? -plw[i] * .25f : 0f)); }
 
-    /** Ajoute une case : la hauteur du son décide si le chemin monte ou descend, les basses le font tourner. */
-    private void genCell() {
-        int last = pn - 1, x = pcx[last], y = pcy[last];
+    private void genPlat() {
+        int last = pn - 1;
         float pit = an.pitch, bb = an.bass;
-        int d = pdir, want = pit > .68f ? 1 : (pit < .32f ? 3 : d);
-        int nd = d;
-        if (rnd.nextFloat() < .16f + bb * .4f || (want != d && rnd.nextFloat() < .45f)) {
-            if (want != d && want != (d + 2) % 4) nd = want; else nd = (d + (rnd.nextBoolean() ? 1 : 3)) % 4;
-        }
-        int[] order = {nd, (nd + 1) % 4, (nd + 3) % 4, d};
-        int chosen = d;
-        for (int k : order) { if (!visited.contains(vk(x + DX[k], y + DY[k]))) { chosen = k; break; } }
-        pcx[pn] = x + DX[chosen]; pcy[pn] = y + DY[chosen]; pdir = chosen;
-        byte t = 0;
-        if (pn > 3 && ptype[last] == 0 && ptype[last - 1] == 0) {
-            float r = rnd.nextFloat();
-            if (bb > .6f) { if (r < .38f) t = 1; else if (r < .58f) t = 2; }
-            else if (an.level > .1f && r < .08f) t = 2;
-        }
-        ptype[pn] = t; chue[pn] = h1 + (h2 - h1) * pit; lit[pn] = 0;
-        pcoin[pn] = t == 0 && an.treble > .5f && rnd.nextFloat() < .5f;
-        visited.add(vk(pcx[pn], pcy[pn]));
-        pn++;
+        float dirx = plx[last] > 70 ? -1 : (plx[last] < -70 ? 1 : (rnd.nextBoolean() ? 1 : -1));
+        plx[pn] = plx[last] + dirx * (26 + rnd.nextFloat() * 26 + bb * 16);
+        ply[pn] = ply[last] + (rnd.nextFloat() < .1f ? 8 : -(8 + pit * 30 + rnd.nextFloat() * 8));
+        plw[pn] = (3 + rnd.nextInt(3)) * TS;
+        byte sp = 0;
+        if (pn > 2 && bb > .6f && rnd.nextFloat() < .4f && plw[pn] >= 4 * TS) sp = (byte) (rnd.nextBoolean() ? 1 : 2);
+        pls[pn] = sp; plb[pn] = an.treble > .5f && rnd.nextFloat() < .55f; plhue[pn] = h1 + (h2 - h1) * pit; plflash[pn] = 0; pn++;
     }
 
-    private void spark(float wx, float wy, int n) {
+    private void resetWorld() {
+        plx[0] = 0; ply[0] = 0; plw[0] = 5 * TS; pls[0] = 0; plb[0] = false; plhue[0] = h1; plflash[0] = 0; pn = 1; ci = 0; hopping = false;
+        for (int i = 0; i < 10; i++) genPlat();
+        heroX = 0; heroY = 0; camX = 0; camY = 0;
+        for (int i = 0; i < 7; i++) { scx[i] = 0; scy[i] = -4; }
+    }
+
+    private void compact() {
+        int k = Math.max(0, ci - 6), n = pn - k;
+        System.arraycopy(plx, k, plx, 0, n); System.arraycopy(ply, k, ply, 0, n); System.arraycopy(plw, k, plw, 0, n);
+        System.arraycopy(plhue, k, plhue, 0, n); System.arraycopy(plflash, k, plflash, 0, n); System.arraycopy(pls, k, pls, 0, n); System.arraycopy(plb, k, plb, 0, n);
+        pn = n; ci -= k;
+    }
+
+    private void spark(float wx, float wy, int n, int col, float spd) {
         int k = 0;
-        for (int i = 0; i < 24 && k < n; i++) {
+        for (int i = 0; i < NSP && k < n; i++) {
             if (sl[i] > 0) continue;
-            float a = rnd.nextFloat() * 6.283f, sp = 14 + rnd.nextFloat() * 30;
-            spx[i] = wx; spy[i] = wy; svx[i] = (float) Math.cos(a) * sp; svy[i] = (float) Math.sin(a) * sp - 10; sl[i] = 1f; k++;
+            float a = rnd.nextFloat() * 6.283f, sp = spd * (.4f + rnd.nextFloat());
+            spx[i] = wx; spy[i] = wy; svx[i] = (float) Math.cos(a) * sp; svy[i] = (float) Math.sin(a) * sp - 12; sl[i] = 1f; spc[i] = col; k++;
         }
     }
 
     private void drawCube(Canvas c, int w, int h, float dt) {
         tNow += dt;
-        if (pbmp == null || Math.abs(pbmp.getWidth() * 3.6f * dp - w) > 4 * dp || Math.abs(pbmp.getHeight() * 3.6f * dp - h) > 4 * dp) {
-            BW = Math.max(72, (int) (w / (3.6f * dp))); BH = Math.max(72, (int) (h / (3.6f * dp)));
+        // le tampon est pixelisé avec un facteur ENTIER : chaque gros pixel fait exactement PS pixels d'écran, donc net
+        int ps = Math.max(4, Math.round(2.1f * dp));
+        int nbw = Math.max(80, w / ps), nbh = Math.max(80, h / ps);
+        if (pbmp == null || nbw != BW || nbh != BH || ps != PS) {
+            PS = ps; BW = nbw; BH = nbh;
             pbmp = Bitmap.createBitmap(BW, BH, Bitmap.Config.ARGB_8888); pbc = new Canvas(pbmp);
-            for (int i = 0; i < 70; i++) { stx[i] = rnd.nextFloat(); sty[i] = rnd.nextFloat(); }
+            for (int i = 0; i < 70; i++) { stx[i] = rnd.nextFloat(); sty[i] = rnd.nextFloat(); snx[i] = rnd.nextFloat() * BW; sny[i] = rnd.nextFloat() * BH; }
         }
-        if (!pinit) { resetPath(0, 0); camX = TS / 2f; camY = TS / 2f; pinit = true; }
+        if (!pinit) { resetWorld(); pinit = true; }
 
         // rythme : un saut par temps fort, calé sur la grille des temps
         if (beatNow && np.playing) {
@@ -741,107 +741,156 @@ public class VisView extends View {
             lastBeatT = tNow;
         }
         if (!hopping && ((beatNow && np.playing) || hopReq)) {
-            if (pn > MAXC - 20) resetPath(pcx[ci], pcy[ci]);
-            while (pn - ci < 8) genCell();
-            hopFrom = ci; hopTo = ci + 1; if (ptype[hopTo] != 0) hopTo = ci + 2;
-            hopU = 0; hopping = true;
-            hopDur = Math.max(.16f, Math.min(.42f, beatInterval * .7f)) * (hopTo - hopFrom == 2 ? 1.25f : 1f);
+            if (pn > MAXP - 20) compact();
+            while (pn - ci < 8) genPlat();
+            hopTarget = ci + 1;
+            hx0 = heroX; hy0 = heroY; hx1 = landX(hopTarget); hy1 = ply[hopTarget];
+            float rise = hy0 - hy1, dist = Math.abs(hx1 - hx0);
+            hopDash = rise > 26 || dist > 44;
+            hArc = hopDash ? 4 : Math.max(12, 10 + Math.max(0f, rise) * .35f + dist * .2f);
+            hopDur = Math.max(.2f, Math.min(.5f, beatInterval * .8f)) * (hopDash ? .75f : 1f);
+            hopU = 0; hopping = true; faceDir = hx1 >= hx0 ? 1 : -1;
+            if (hopDash) { shakeP = 1f; spark(heroX, heroY - 4, 8, 0xFF7FE7FF, 60); } else spark(heroX, heroY, 3, 0xFFFFFFFF, 26);
         }
         hopReq = false;
-        float cwx, cwy, lift = 0;
         if (hopping) {
             hopU += dt / hopDur;
+            float u = Math.min(1f, hopU), e = hopDash ? 1 - (1 - u) * (1 - u) : u;
+            heroX = hx0 + (hx1 - hx0) * e;
+            heroY = hy0 + (hy1 - hy0) * e - (hopDash ? 4 * hArc * u * (1 - u) : 4 * hArc * u * (1 - u));
+            if (hopDash) { for (int i = 5; i > 0; i--) { ghx[i] = ghx[i - 1]; ghy[i] = ghy[i - 1]; ghl[i] = ghl[i - 1]; } ghx[0] = heroX; ghy[0] = heroY; ghl[0] = 1f; }
+            if (plb[hopTarget] && Math.hypot(heroX - plx[hopTarget], heroY - 4 - (ply[hopTarget] - 18)) < 13) {
+                plb[hopTarget] = false; berries++; spark(plx[hopTarget], ply[hopTarget] - 18, 12, 0xFFFF5D6C, 50);
+            }
             if (hopU >= 1f) {
-                hopU = 1f; ci = hopTo; hopping = false; steps += 1; lit[ci] = 1f; squash = 1f;
-                if (pcoin[ci]) { pcoin[ci] = false; coins++; spark(pcx[ci] * TS + TS / 2f, pcy[ci] * TS + TS / 2f, 10); } else spark(pcx[ci] * TS + TS / 2f, pcy[ci] * TS + TS / 2f, 4);
-                cwx = pcx[ci] * TS + TS / 2f; cwy = pcy[ci] * TS + TS / 2f;
-            } else {
-                float u = hopU, ax = pcx[hopFrom] * TS + TS / 2f, ay = pcy[hopFrom] * TS + TS / 2f, bx2 = pcx[hopTo] * TS + TS / 2f, by2 = pcy[hopTo] * TS + TS / 2f;
-                cwx = ax + (bx2 - ax) * u; cwy = ay + (by2 - ay) * u;
-                lift = (hopTo - hopFrom == 2 ? 11f : 6f) * 4f * u * (1 - u);
+                ci = hopTarget; heroX = hx1; heroY = hy1; hopping = false; squash = 1f; jumps++; plflash[ci] = 1f;
+                if (plb[ci]) { plb[ci] = false; berries++; spark(plx[ci], ply[ci] - 18, 12, 0xFFFF5D6C, 50); }
+                spark(heroX, heroY, 7, 0xFFEAF4FF, 32); shakeP = Math.max(shakeP, hopDash ? .8f : .25f);
             }
-        } else { cwx = pcx[ci] * TS + TS / 2f; cwy = pcy[ci] * TS + TS / 2f; lift = (float) Math.sin(tNow * 4f) * .8f; }
+        } else heroY = ply[ci] + (float) Math.sin(tNow * 3f) * .3f;
         squash = Math.max(0, squash - dt * 7f);
-        camX += (cwx - camX) * Math.min(1, dt * 4); camY += (cwy - camY) * Math.min(1, dt * 4);
-        for (int i = Math.max(0, ci - 60); i < pn; i++) lit[i] = Math.max(0, lit[i] - dt * .5f);
+        shakeP = Math.max(0, shakeP - dt * 4f);
+        for (int i = 0; i < 6; i++) ghl[i] = Math.max(0, ghl[i] - dt * 4f);
+        camX += (heroX * .5f - camX) * Math.min(1, dt * 3); camY += (heroY - camY) * Math.min(1, dt * 3.5f);
+        shx = shakeP > 0 ? Math.round((rnd.nextFloat() - .5f) * 5f * shakeP) : 0; shy = shakeP > 0 ? Math.round((rnd.nextFloat() - .5f) * 5f * shakeP) : 0;
+        for (int i = Math.max(0, ci - 12); i < pn; i++) plflash[i] = Math.max(0, plflash[i] - dt * 1.6f);
+        int meters = Math.max(0, (int) (-ply[ci] / 4f));
+        float ch = h1 + meters * .06f;
 
-        // ---- dessin dans le petit tampon pixelisé ----
+        // ---- dessin dans le tampon ----
         pbmp.eraseColor(0xFF0A0A0D);
-        fr(0, 0, BW, BH, hs(h1, .55f, .12f));
-        for (int k = 0; k < 6; k++) fr(0, BH * k / 6, BW, BH * (k + 1) / 6, hs(h2, .5f, .11f + .014f * k));
-        // étoiles qui scintillent
+        for (int k = 0; k < 10; k++) fr(0, BH * k / 10, BW, BH * (k + 1) / 10, hs(ch, .55f, .07f + .028f * k + beatFlash * .02f));
         for (int i = 0; i < 70; i++) {
-            int bx = (int) (((stx[i] * BW - camX * .12f) % BW + BW) % BW), by = (int) (((sty[i] * BH - camY * .12f) % BH + BH) % BH);
+            int bx = (int) (((stx[i] * BW - camX * .05f) % BW + BW) % BW), by = (int) (((sty[i] * BH - camY * .08f) % BH + BH) % BH);
             boolean tw = ((i * 7 + (int) (tNow * 3 + an.treble * 4)) % 9) == 0;
-            fr(bx, by, bx + 1, by + 1, hsv(0, 0, 1, tw ? 70 : 170));
+            fr(bx, by, bx + 1, by + 1, hsv(0, 0, 1, tw ? 70 : 190));
         }
-        // planète
-        int mx = (int) (BW * .78f - camX * .05f), my = (int) (BH * .16f - camY * .05f);
-        for (int dy = -8; dy <= 8; dy++) { int half = (int) Math.sqrt(64 - dy * dy); fr(mx - half, my + dy, mx + half, my + dy + 1, hs(h2, .35f, .85f - dy * .02f)); }
-        fr(mx - 3, my - 2, mx - 1, my, hs(h2, .4f, .6f)); fr(mx + 2, my + 3, mx + 5, my + 4, hs(h2, .4f, .6f));
-        // skyline de spectre
-        int bwid = Math.max(2, BW / 32);
-        for (int i = 0; i < 32; i++) {
-            int bh = (int) (bs[i] * BH * .2f);
-            fr(i * bwid, BH - bh, i * bwid + bwid - 1, BH, hs(h1 + (h2 - h1) * i / 31f, .6f, .32f));
+        // aurore : des rideaux de lumière qui suivent le spectre
+        for (int x = 0; x < BW; x += 3) {
+            float v = bs[Math.min(31, x * 32 / BW)];
+            int len = (int) (6 + v * BH * .26f);
+            fr(x, 0, x + 2, len, hsv(ch + x * .25f, .7f, 1f, 38));
+            fr(x, Math.max(0, len - 3), x + 2, len, hsv(ch + x * .25f + 20, .5f, 1f, 70));
         }
-        if (beatFlash > 0) fr(0, 0, BW, BH, hsv(0, 0, 1, (int) (beatFlash * 28)));
+        // montagnes (elles s'éloignent quand on grimpe), puis nuages
+        for (int layer = 0; layer < 2; layer++) {
+            int base = (int) (BH * (.80f - layer * .08f) + (-camY) * (.16f - layer * .05f));
+            if (base < BH + 60) {
+                for (int x = 0; x < BW; x++) {
+                    float hv = 22 * (float) Math.sin(x * .045f + 1 + layer * 2) + 14 * (float) Math.sin(x * .11f + 2) + bs[Math.min(31, x * 32 / BW)] * 30 + 40 - layer * 14;
+                    int top = base - (int) hv;
+                    fr(x, top, x + 1, BH, hs(ch + 20, .45f, .16f + layer * .06f));
+                    if (hv > 38) fr(x, top, x + 1, top + 2, hs(ch, .1f, .85f));
+                }
+            }
+        }
+        for (int i = 0; i < 7; i++) {
+            int cy2 = (int) ((((i * 83 - camY * .5f) % (BH + 40)) + BH + 40) % (BH + 40)) - 20, cx2 = (int) (((i * 61 + tNow * 3 * (i % 3 + 1)) % (BW + 60))) - 30;
+            fr(cx2, cy2, cx2 + 34, cy2 + 4, hsv(0, 0, 1, 34)); fr(cx2 + 6, cy2 - 3, cx2 + 26, cy2, hsv(0, 0, 1, 34)); fr(cx2 + 12, cy2 + 4, cx2 + 40, cy2 + 7, hsv(0, 0, 1, 24));
+        }
+        // neige
+        for (int i = 0; i < 70; i++) {
+            sny[i] += dt * (10 + (i % 5) * 5 + an.treble * 30); snx[i] += (float) Math.sin(tNow * 1.3f + i) * dt * 6;
+            if (sny[i] > BH) { sny[i] = 0; snx[i] = rnd.nextFloat() * BW; }
+            int fx = ((int) snx[i] % BW + BW) % BW;
+            fr(fx, (int) sny[i], fx + 1, (int) sny[i] + 1, hsv(0, 0, 1, 150));
+        }
 
-        // cases du parcours
-        for (int i = Math.max(0, ci - 60); i < Math.min(pn, ci + 10); i++) {
-            int sx = Math.round(pcx[i] * TS - camX + BW / 2f), sy = Math.round(pcy[i] * TS - camY + BH * .55f);
-            if (sx < -TS || sx > BW || sy < -TS || sy > BH) continue;
-            float hue = chue[i], v = .5f + lit[i] * .3f + (Math.abs(i - ci) < 3 ? beatFlash * .15f : 0f);
-            if (ptype[i] == 2) {
-                fr(sx, sy, sx + TS - 1, sy + TS - 1, hs(h2, .9f, .35f));
-                for (int k = 0; k < 4; k++) {
-                    int hh = (i * 73856093 ^ ((int) (tNow * 6) + k) * 19349663) & 0x7fffffff;
-                    int px2 = sx + 1 + hh % (TS - 3), py2 = sy + 1 + (hh / 17) % (TS - 3);
-                    fr(px2, py2, px2 + 2, py2 + 1, hs(h2, .5f, 1f));
-                }
-                continue;
+        // plates-formes
+        for (int i = Math.max(0, ci - 14); i < Math.min(pn, ci + 12); i++) {
+            int x0 = sxp(plx[i] - plw[i] / 2), x1 = sxp(plx[i] + plw[i] / 2), sy = syp(ply[i]);
+            if (x1 < -4 || x0 > BW + 4 || sy < -24 || sy > BH + 4) continue;
+            float hue = plhue[i], fl = plflash[i] + (Math.abs(i - ci) < 3 ? beatFlash * .12f : 0f);
+            fr(x0, sy, x1, sy + 16, hs(hue, .35f, .30f + fl * .25f));
+            fr(x0, sy + 10, x1, sy + 16, hs(hue, .4f, .22f + fl * .2f));
+            for (int d = 0; d < 9; d++) {
+                int hh = (i * 7919 + d * 104729) & 0x7fffffff;
+                int dx = x0 + 1 + hh % Math.max(1, x1 - x0 - 3), dy = sy + 4 + (hh / 13) % 10;
+                fr(dx, dy, dx + 2, dy + 1, hs(hue, .35f, .42f + fl * .2f));
             }
-            fr(sx + 2, sy + 3, sx + TS + 1, sy + TS + 2, 0x66000000);
-            fr(sx, sy, sx + TS - 1, sy + TS - 1, hs(hue, .6f, v * .8f));
-            fr(sx, sy, sx + TS - 1, sy + 1, hs(hue, .35f, Math.min(1f, v + .3f)));
-            fr(sx, sy, sx + 1, sy + TS - 1, hs(hue, .4f, Math.min(1f, v + .2f)));
-            fr(sx, sy + TS - 2, sx + TS - 1, sy + TS - 1, hs(hue, .7f, v * .5f));
-            fr(sx + TS - 2, sy, sx + TS - 1, sy + TS - 1, hs(hue, .7f, v * .55f));
-            fr(sx + 4, sy + 4, sx + TS - 4, sy + TS - 4, hs(hue, .45f, Math.min(1f, v + .25f)));
-            if (ptype[i] == 1) {
-                for (int r = 0; r < 5; r++) {
-                    fr(sx + 5 - r, sy + 1 + r, sx + 6 + r, sy + 2 + r, hs(h2 + 20, .9f, 1f - r * .05f));
-                    fr(sx + 5 - r, sy + 1 + r, sx + 6 - r, sy + 2 + r, hs(h2 + 20, .5f, 1f));
+            fr(x0, sy, x0 + 1, sy + 16, hs(hue, .3f, .46f + fl * .2f));
+            fr(x1 - 1, sy, x1, sy + 16, hs(hue, .5f, .18f));
+            fr(x0 - 1, sy - 2, x1 + 1, sy + 2, hs(hue, .15f, .95f));
+            fr(x0, sy + 2, x1, sy + 3, hs(hue, .3f, .72f));
+            fr(x0 + 3, sy + 16, x0 + 4, sy + 19, hs(hue, .2f, .75f)); fr(x1 - 6, sy + 16, x1 - 5, sy + 20, hs(hue, .2f, .75f));
+            if (fl > .02f) fr(x0, sy - 3, x1, sy - 2, hsv(hue, .2f, 1f, (int) (Math.min(1f, fl) * 220)));
+            if (pls[i] != 0) {
+                int half = (x1 - x0) / 2, sx0 = pls[i] == 1 ? x0 + 1 : x1 - half;
+                for (int k = 0; k + 4 <= half; k += 4) {
+                    for (int r = 0; r < 6; r++) {
+                        int ww = Math.min(4, 1 + r);
+                        fr(sx0 + k + 2 - ww / 2, sy - 6 + r, sx0 + k + 2 + (ww + 1) / 2, sy - 5 + r, r > 3 ? hs(210, .3f, .85f) : hs(210, .15f, 1f));
+                    }
                 }
             }
-            if (pcoin[i]) {
-                int bob = Math.round((float) Math.sin(tNow * 5 + i) * 1.5f), ccx = sx + 5, ccy = sy + 4 + bob;
-                fr(ccx - 1, ccy - 2, ccx + 2, ccy + 3, 0xFFFFD84A); fr(ccx - 2, ccy - 1, ccx + 3, ccy + 2, 0xFFFFD84A); fr(ccx - 1, ccy - 1, ccx, ccy, 0xFFFFFFFF);
+            if (plb[i]) {
+                int bx = sxp(plx[i]), by = syp(ply[i] - 18 + (float) Math.sin(tNow * 4 + i) * 1.5f);
+                fr(bx - 2, by - 3, bx + 3, by + 3, 0xFFFF4B5C); fr(bx - 1, by + 3, bx + 2, by + 4, 0xFFFF4B5C);
+                fr(bx - 1, by - 5, bx + 2, by - 3, 0xFF5BDA6A); fr(bx - 1, by - 2, bx, by - 1, 0xFFFFD0D5); fr(bx + 1, by, bx + 2, by + 1, 0xFFFFD0D5);
             }
         }
-        // cube
-        int csx = Math.round(cwx - camX + BW / 2f), csy = Math.round(cwy - camY + BH * .55f);
-        fr(csx - 3, csy + 2, csx + 4, csy + 4, 0x88000000);
-        int sq = Math.round(squash * 1.6f), bw2 = 7 + sq, bh2 = 7 - sq, bx0 = csx - bw2 / 2, by0 = csy - 7 - Math.round(lift) + sq;
-        fr(bx0, by0, bx0 + bw2, by0 + bh2, hs(h1, .75f, 1f));
-        fr(bx0, by0, bx0 + bw2, by0 + 1, hs(h1, .25f, 1f));
+
+        // héros : un cube avec une écharpe (devient bleue après une glissade)
+        for (int i = 5; i >= 0; i--) {
+            if (ghl[i] <= 0) continue;
+            int gx2 = sxp(ghx[i]), gy2 = syp(ghy[i]);
+            fr(gx2 - 4, gy2 - 8, gx2 + 4, gy2, hsv(190, .6f, 1f, (int) (ghl[i] * 110)));
+        }
+        float ax = heroX - faceDir * 3.5f, ay = heroY - 4f;
+        scx[0] = ax; scy[0] = ay;
+        for (int i = 1; i < 7; i++) {
+            scx[i] += (scx[i - 1] - faceDir * 2.6f - scx[i]) * Math.min(1, dt * 16);
+            scy[i] += (scy[i - 1] + .8f + (float) Math.sin(tNow * 9 + i) * .6f - scy[i]) * Math.min(1, dt * 16);
+        }
+        int scarf = hopDash ? 0xFF59C8FF : 0xFFFF5C6E;
+        for (int i = 0; i < 7; i++) { int qx = sxp(scx[i]), qy = syp(scy[i]); int sz = i < 3 ? 2 : 1; fr(qx - 1, qy - 1, qx - 1 + sz + 1, qy - 1 + sz, scarf); }
+        int hx = sxp(heroX), hy = syp(heroY);
+        fr(hx - 4, hy, hx + 5, hy + 2, 0x66000000);
+        int sq = Math.round(squash * 2f), bw2 = 8 + sq, bh2 = 8 - sq, bx0 = hx - bw2 / 2, by0 = hy - bh2;
+        fr(bx0, by0, bx0 + bw2, by0 + bh2, hs(h1, .7f, 1f));
+        fr(bx0, by0, bx0 + bw2, by0 + 1, hs(h1, .2f, 1f));
         fr(bx0, by0 + bh2 - 1, bx0 + bw2, by0 + bh2, hs(h1, .85f, .6f));
-        fr(bx0 + 2, by0 + 2, bx0 + bw2 - 2, by0 + bh2 - 2, hs(h2, .9f, .95f));
-        fr(bx0 + 1, by0 + 2, bx0 + 2, by0 + 3, 0xFF0A0A0D); fr(bx0 + bw2 - 2, by0 + 2, bx0 + bw2 - 1, by0 + 3, 0xFF0A0A0D);
-        // étincelles
-        for (int i = 0; i < 24; i++) {
-            if (sl[i] <= 0) continue;
-            sl[i] -= dt * 2.6f; spx[i] += svx[i] * dt; spy[i] += svy[i] * dt; svy[i] += 60 * dt;
-            int ex = Math.round(spx[i] - camX + BW / 2f), ey = Math.round(spy[i] - camY + BH * .55f);
-            fr(ex, ey, ex + 1, ey + 1, hsv(h1, .3f, 1f, (int) (Math.max(0, sl[i]) * 255)));
-        }
+        fr(bx0 + 2, by0 + 3, bx0 + bw2 - 2, by0 + bh2 - 2, hs(h2, .85f, .95f));
+        blinkT -= dt; if (blinkT < -.12f) blinkT = 1.5f + rnd.nextFloat() * 2f;
+        int eh = blinkT < 0 ? 1 : 2, ex = faceDir > 0 ? 1 : 0;
+        fr(bx0 + 1 + ex, by0 + 2, bx0 + 2 + ex, by0 + 2 + eh, 0xFF0A0A0D); fr(bx0 + bw2 - 3 + ex, by0 + 2, bx0 + bw2 - 2 + ex, by0 + 2 + eh, 0xFF0A0A0D);
 
-        // le tampon est agrandi sans lissage : c'est ce qui donne l'effet pixel art
-        c.drawBitmap(pbmp, null, new Rect(0, 0, w, h), pxp);
+        // étincelles
+        for (int i = 0; i < NSP; i++) {
+            if (sl[i] <= 0) continue;
+            sl[i] -= dt * 2.4f; spx[i] += svx[i] * dt; spy[i] += svy[i] * dt; svy[i] += 90 * dt;
+            int ex2 = sxp(spx[i]), ey2 = syp(spy[i]);
+            fr(ex2, ey2, ex2 + 1, ey2 + 1, (spc[i] & 0x00FFFFFF) | ((int) (Math.max(0, sl[i]) * 255) << 24));
+        }
+        if (beatFlash > 0) fr(0, 0, BW, BH, hsv(0, 0, 1, (int) (beatFlash * 22)));
+
+        // agrandi sans lissage, par un multiple entier de pixels, donc net
+        int ox = (w - BW * PS) / 2, oy = (h - BH * PS) / 2;
+        c.drawBitmap(pbmp, null, new Rect(ox, oy, ox + BW * PS, oy + BH * PS), pxp);
         p.setStyle(Paint.Style.FILL); p.setColor(0x77000000);
         c.drawRoundRect(16 * dp, h - 222 * dp, w - 16 * dp, h - 104 * dp, 14 * dp, 14 * dp, p);
-        fit(c, "Pas " + steps + "   Pièces " + coins, 24 * dp, 118 * dp, w * .6f, 15 * dp, 0xE6F4EFE8, false, false);
-        if (nameT > 0f) fit(c, "Le parcours se trace avec la musique — touche pour avancer", w / 2f, 140 * dp, w - 32 * dp, 12 * dp, Color.argb((int) (Math.min(1f, nameT) * 180), 244, 239, 232), false, true);
+        fit(c, "Altitude " + meters + " m   Fraises " + berries, 24 * dp, 118 * dp, w * .7f, 15 * dp, 0xE6F4EFE8, false, false);
+        if (nameT > 0f) fit(c, "Il grimpe tout seul, au rythme — touche pour sauter", w / 2f, 140 * dp, w - 32 * dp, 12 * dp, Color.argb((int) (Math.min(1f, nameT) * 180), 244, 239, 232), false, true);
         drawInfo(c, w / 2f, h - 190 * dp, w - 40 * dp, false, true);
     }
 
